@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shelf</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Shelf">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<section id="auth" hidden>
+  <form id="authform">
+    <h1>Shelf</h1>
+    <p class="sub">Your books, your ink, on every device.</p>
+    <input id="email" type="email" placeholder="Email" autocomplete="email" required>
+    <input id="pw" type="password" placeholder="Password (6+ chars)" autocomplete="current-password" required minlength="6">
+    <div class="row"><button id="signin" type="submit" class="primary">Sign in</button><button id="signup" type="button">Create account</button></div>
+    <p id="authmsg" class="msg"></p>
+  </form>
+</section>
+
+<section id="lib" hidden>
+  <header class="libbar">
+    <h1>Shelf</h1>
+    <span id="who" class="sub"></span>
+    <label class="btn primary" for="file">+ Import book</label>
+    <input id="file" type="file" accept=".html,.htm,text/html" multiple hidden>
+    <button id="signout">Sign out</button>
+  </header>
+  <div id="prog" hidden><div id="progtxt"></div><div class="track"><div id="progbar"></div></div></div>
+  <p id="empty" class="sub" hidden>No books yet. Tap “Import book” and pick a book .html file.</p>
+  <div id="grid"></div>
+</section>
+
+<section id="reader" hidden>
+  <div id="bar">
+    <button id="back">← Library</button>
+    <span id="title"></span>
+    <span class="sep"></span>
+    <button id="penBtn">✏️ Pencil</button>
+    <button class="sw sel" data-c="#1d4ed8" style="background:#1d4ed8"></button>
+    <button class="sw" data-c="#dc2626" style="background:#dc2626"></button>
+    <button class="sw" data-c="#16a34a" style="background:#16a34a"></button>
+    <button class="sw" data-c="#facc15" data-hl="1" style="background:#facc15"></button>
+    <button id="thin">Thin</button><button id="thick">Thick</button>
+    <button id="eraser">Eraser</button>
+    <button id="undo">Undo</button>
+    <button id="clr">Clear page</button>
+    <span class="sep"></span>
+    <button id="zo">−</button><button id="zi">+</button>
+    <span class="sep"></span>
+    <input id="pg" type="number" min="1" value="1"><span id="tot"></span>
+    <span id="sync"></span>
+  </div>
+  <div id="wrap"></div>
+</section>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
