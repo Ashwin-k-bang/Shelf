@@ -3,13 +3,16 @@
      data/p-<id>.html   each imported page (uploaded once)
      data/s-<id>.json   saved progress for that page
    Pages merge newest-wins by record; progress merges newest-wins per localStorage key.
-   Uses get/put/tx from index.html and its own settings key, 'lib-sync'. */
+   Uses get/put/tx from index.html and its own settings key. */
 const Sync=(()=>{
-  const read=()=>{try{return JSON.parse(localStorage.getItem('lib-sync')||'{}')}catch(e){return{}}};
+  /* settings are kept per app address: every <user>.github.io site shares one localStorage */
+  const KEY='lib-sync:'+location.pathname.replace(/index\.html$/,'');
+  const read=()=>{try{const s=localStorage.getItem(KEY);if(s)return JSON.parse(s);
+    const old=JSON.parse(localStorage.getItem('lib-sync')||'{}');return{token:old.token}}catch(e){return{}}};   // keep the token, drop the old repo name
   const cfg=()=>{const s=read(),m=location.hostname.match(/^([^.]+)\.github\.io$/);
     return{owner:s.owner||(m?m[1]:''),repo:s.repo||(m?location.pathname.split('/')[1]||m[0]:''),branch:s.branch||'',token:s.token||''}};
   const m=location.hash.match(/^#token=([^&]+)/);
-  if(m){localStorage.setItem('lib-sync',JSON.stringify({...read(),token:decodeURIComponent(m[1]).trim()}));history.replaceState(null,'',location.pathname+location.search)}
+  if(m){localStorage.setItem(KEY,JSON.stringify({...read(),token:decodeURIComponent(m[1]).trim()}));history.replaceState(null,'',location.pathname+location.search)}
 
   let unread=[];
   const copy=async b=>new Blob([await b.arrayBuffer()],{type:'text/html'});
@@ -132,7 +135,7 @@ const Sync=(()=>{
   return{
     cfg,mergeState,mergeInto,
     kick(){pend=true;if(busy)again=true;clearTimeout(timer);timer=setTimeout(()=>run(true),600)},
-    save(o){localStorage.setItem('lib-sync',JSON.stringify(o));etag=null;cache={};pend=true;pause=0;return run(true)},
+    save(o){localStorage.setItem(KEY,JSON.stringify(o));etag=null;cache={};pend=true;pause=0;return run(true)},
     run:()=>run(true),
     start(change,status){onchange=change;onstatus=status;run(true);
       setInterval(()=>{if(document.visibilityState==='visible')run()},5000);
