@@ -35,17 +35,18 @@ const Sync=(()=>{
   const api=(c,path)=>`https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/${path}`;
   const hdr=(c,x)=>({Accept:'application/vnd.github+json',...(c.token?{Authorization:'Bearer '+c.token}:{}),...x});
   const q=c=>c.branch?'?ref='+encodeURIComponent(c.branch):'';
-  function fail(r){
+  async function fail(r,what){
+    const why=(await r.clone().json().catch(()=>({}))).message||'';
     if((r.status===403||r.status===429)&&r.headers.get('x-ratelimit-remaining')==='0'){pause=+r.headers.get('x-ratelimit-reset')*1000||Date.now()+36e5;return new Error('GitHub rate limit reached. Retrying later.')}
-    const e=new Error({401:'GitHub rejected the token. Make a new one.',403:'Token lacks permission (needs Contents: Read and write).',404:'Repo not found. Check the names and the token.'}[r.status]||'GitHub error '+r.status);
+    const e=new Error(({401:'GitHub rejected the token. Make a new one.',403:'GitHub refused (403)',404:'Repo not found. Check the names and the token.'}[r.status]||'GitHub error '+r.status)+(why?' GitHub says: "'+why+'"':'')+(what?' ['+what+']':''));
     e.conflict=r.status===409||r.status===422;return e;
   }
-  async function download(c,name){const r=await fetch(api(c,'data/'+name)+q(c),{headers:hdr(c,{Accept:'application/vnd.github.raw+json'}),cache:'no-store'});if(!r.ok)throw fail(r);return r.text()}
+  async function download(c,name){const r=await fetch(api(c,'data/'+name)+q(c),{headers:hdr(c,{Accept:'application/vnd.github.raw+json'}),cache:'no-store'});if(!r.ok)throw await fail(r,r.url.split('/contents/')[1]);return r.text()}
   const b64=async blob=>new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(f.result.slice(f.result.indexOf(',')+1));f.onerror=()=>no(f.error);f.readAsDataURL(blob)});
   async function write(c,method,name,sha,body){
     const r=await fetch(api(c,'data/'+name),{method,headers:hdr(c,{'Content-Type':'application/json'}),
       body:JSON.stringify({message:'Library sync '+name,...(sha?{sha}:{}),...(c.branch?{branch:c.branch}:{}),...body})});
-    if(!r.ok)throw fail(r);return(await r.json()).content?.sha;
+    if(!r.ok)throw await fail(r,r.url.split('/contents/')[1]);return(await r.json()).content?.sha;
   }
   const putFile=async(c,name,sha,text)=>write(c,'PUT',name,sha,{content:await b64(text instanceof Blob?text:new Blob([text]))});
 
@@ -56,9 +57,9 @@ const Sync=(()=>{
     if(r.status===304)list=cache.list;
     else if(r.status===404){
       const root=await fetch(api(c,'')+q(c),{headers:hdr(c),cache:'no-store'});
-      if(!root.ok&&!(root.status===404&&(await root.clone().json().catch(()=>({}))).message==='This repository is empty.'))throw fail(root);
+      if(!root.ok&&!(root.status===404&&(await root.clone().json().catch(()=>({}))).message==='This repository is empty.'))throw await fail(root);
       list=[];
-    }else{if(!r.ok)throw fail(r);list=await r.json()}
+    }else{if(!r.ok)throw await fail(r,r.url.split('/contents/')[1]);list=await r.json()}
     const tag=r.headers.get('ETag')||etag;cache.list=list;
     const sha=new Map(list.map(x=>[x.name,x.sha]));
     pend=false;let changed=false;unread=[];
