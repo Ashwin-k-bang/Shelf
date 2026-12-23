@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My Library</title>
+<style>
+:root{--bg:#EEF1EF;--card:#fff;--ink:#17302D;--mute:#667A77;--line:#D9E0DD;--acc:#0F766E}
+@media(prefers-color-scheme:dark){:root{--bg:#0E1514;--card:#16201F;--ink:#E4EEEC;--mute:#8CA19E;--line:#263433;--acc:#2DD4BF}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+#home{padding:calc(16px + env(safe-area-inset-top)) 16px 40px;max-width:1000px;margin:auto}
+header,#bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+h1{flex:1;margin:0;font-size:22px}
+button{font:inherit;color:inherit;cursor:pointer;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 14px}
+.pri{background:var(--acc);border-color:var(--acc);color:var(--bg);font-weight:700}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:16px}
+.c{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.c .o{text-align:left;border:0;padding:0;font-weight:700;font-size:17px;overflow-wrap:anywhere}
+.c small,#msg{color:var(--mute)}.c div{display:flex;gap:6px;margin-top:auto}.c div button{font-size:13px;padding:4px 10px}
+#view{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--bg)}
+#bar{padding:calc(6px + env(safe-area-inset-top)) 10px 6px;border-bottom:1px solid var(--line)}
+iframe{flex:1;border:0;width:100%;background:#fff}
+body.over{outline:3px dashed var(--acc);outline-offset:-8px}
+</style></head><body>
+<div id="home">
+<header><h1>My Library</h1>
+<button class="pri" id="add">Import HTML</button><button id="exp">Backup</button><button id="res">Restore</button></header>
+<p id="msg" role="status"></p>
+<div id="grid"></div>
+<input type="file" id="f" accept=".html,.htm,text/html" multiple hidden>
+<input type="file" id="r" accept=".json" hidden>
+</div>
+<div id="view" hidden><div id="bar"><button id="back">&larr; Dashboard</button><b id="name"></b></div></div>
+<script>
+const $=s=>document.querySelector(s);
+let db,open=null,frame=null,url='',timer=0;
+/* two stores: files (the imported pages) and state (what you did in each) */
+const tx=(s,mode,fn)=>new Promise((ok,no)=>{const t=db.transaction(s,mode),q=fn(t.objectStore(s));t.oncomplete=()=>ok(q&&q.result);t.onerror=t.onabort=()=>no(t.error)});
+const all=s=>tx(s,'readonly',o=>o.getAll());
+const get=(s,id)=>tx(s,'readonly',o=>o.get(id));
+const put=(s,v)=>tx(s,'readwrite',o=>o.put(v));
+const say=t=>$('#msg').textContent=t;
+
+async function list(){
+  const files=await all('files'),states=Object.fromEntries((await all('state')).map(x=>[x.id,x]));
+  files.sort((a,b)=>(states[b.id]?.opened||b.added)-(states[a.id]?.opened||a.added));
+  $('#grid').replaceChildren(...files.map(f=>{
+    const s=states[f.id],c=document.createElement('article');c.className='c';
+    c.innerHTML='<button class="o"></button><small></small><div><button>Rename</button><button>Delete</button></div>';
+    const [o,ren,del]=c.querySelectorAll('button');
+    o.textContent=f.name;o.onclick=()=>show(f).catch(e=>say('Could not open: '+e.message));
+    c.querySelector('small').textContent=(f.blob.size/1048576).toFixed(1)+' MB · '+(s?.opened?'opened '+new Date(s.opened).toLocaleDateString():'not opened yet')+(s&&Object.keys(s.data).length?' · progress saved':'');
+    ren.onclick=async()=>{const n=prompt('New name',f.name);if(n&&n.trim()){await put('files',{...f,name:n.trim()});list()}};
+    del.onclick=async()=>{if(!confirm('Delete "'+f.name+'" and everything saved in it?'))return;await tx('files','readwrite',o=>o.delete(f.id));await tx('state','readwrite',o=>o.delete(f.id));list()};
+    return c;
+  }));
+  if(!files.length)say('No pages yet. Tap Import HTML or drag files here.');
+}
+async function add(files){
+  let n=0;
+  for(const file of files){
+    if(!/\.html?$/i.test(file.name))continue;
+    say('Importing '+file.name+'…');
+    try{
+      const head=await file.slice(0,200000).text(),m=head.match(/<title[^>]*>([^<]+)/i);
+      const t=document.createElement('textarea');t.innerHTML=m?m[1]:'';
+      await put('files',{id:crypto.randomUUID(),name:t.value.trim()||file.name.replace(/\.html?$/i,''),added:Date.now(),blob:new Blob([file],{type:'text/html'})});n++;
+    }catch(e){say('Could not save '+file.name+': '+e.message);return}
+  }
+  say(n?'Imported '+n+' page(s).':'No HTML files found.');
+  navigator.storage?.persist?.();list();
+}
+
+/* Runs inside the opened page: its localStorage becomes a private one that the dashboard saves. */
+function shim(){
+  const P=window.parent,m=new Map(Object.entries(P.__load())),save=()=>P.__save(Object.fromEntries(m));
+  const api={getItem:k=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v));save()},
+    removeItem:k=>{m.delete(String(k));save()},clear:()=>{m.clear();save()},key:i=>[...m.keys()][i]??null};
+  const store=new Proxy(api,{
+    get:(t,k)=>k==='length'?m.size:k in t?t[k]:m.get(k),
+    set:(t,k,v)=>{t.setItem(k,v);return true},
+    deleteProperty:(t,k)=>{t.removeItem(k);return true},
+    ownKeys:()=>[...m.keys()],
+    getOwnPropertyDescriptor:(t,k)=>m.has(k)?{value:m.get(k),writable:true,enumerable:true,configurable:true}:undefined});
+  Object.defineProperty(window,'localStorage',{configurable:true,get:()=>store});
+}
+let cur=null;
+window.__load=()=>cur.data;
+window.__save=d=>{if(!cur)return;cur.data=d;clearTimeout(timer);timer=setTimeout(flush,250)};
+const flush=()=>{clearTimeout(timer);return cur?put('state',{...cur}).catch(()=>alert('Could not save progress. Device storage may be full.')):null};
+
+async function show(f){
+  const old=await get('state',f.id);
+  cur={id:f.id,data:old?.data||{},opened:Date.now()};await flush();
+  const html=await f.blob.text(),tag='<script>('+shim+')()<\/script>';
+  const at=html.match(/<head(\s[^>]*)?>/i)||html.match(/<html(\s[^>]*)?>/i)||html.match(/<!doctype[^>]*>/i);
+  const i=at?at.index+at[0].length:0;
+  url=URL.createObjectURL(new Blob([html.slice(0,i),tag,html.slice(i)],{type:'text/html;charset=utf-8'}));
+  frame=document.createElement('iframe');frame.src=url;frame.title=f.name;
+  $('#name').textContent=f.name;$('#view').append(frame);$('#view').hidden=false;$('#home').hidden=true;
+  history.pushState({open:1},'');
+}
+function close(){
+  if(!frame)return;
+  try{frame.contentWindow.dispatchEvent(new Event('beforeunload'));frame.contentWindow.dispatchEvent(new Event('pagehide'))}catch(e){}
+  flush();frame.remove();frame=null;cur=null;URL.revokeObjectURL(url);
+  $('#view').hidden=true;$('#home').hidden=false;say('');list();
+}
+$('#back').onclick=()=>history.back();
+addEventListener('popstate',close);
+addEventListener('pagehide',()=>{try{frame?.contentWindow.dispatchEvent(new Event('beforeunload'))}catch(e){}flush()});
+
+$('#add').onclick=()=>$('#f').click();
+$('#f').onchange=e=>{add([...e.target.files]);e.target.value=''};
+addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('over')});
+addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('over')});
+addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('over');add([...e.dataTransfer.files])});
+
+$('#exp').onclick=async()=>{
+  say('Preparing backup…');
+  const parts=['{"files":['],files=await all('files');
+  for(const [i,f] of files.entries())parts.push((i?',':'')+JSON.stringify({id:f.id,name:f.name,added:f.added,html:await f.blob.text()}));
+  parts.push('],"state":'+JSON.stringify(await all('state'))+'}');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(parts,{type:'application/json'}));a.download='library-backup.json';a.click();
+  say('Backup downloaded.');
+};
+$('#res').onclick=()=>$('#r').click();
+$('#r').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';
+  if(!file||!confirm('Restore this backup? Pages with the same ID will be replaced.'))return;
+  try{
+    const b=JSON.parse(await file.text());
+    for(const {html,...f} of b.files)await put('files',{...f,blob:new Blob([html],{type:'text/html'})});
+    for(const s of b.state)await put('state',s);
+    say('Restored.');list();
+  }catch(err){say('Restore failed: '+err.message)}
+};
+
+const rq=indexedDB.open('html-library',1);
+rq.onupgradeneeded=()=>['files','state'].forEach(s=>rq.result.createObjectStore(s,{keyPath:'id'}));
+rq.onsuccess=()=>{db=rq.result;list()};
+rq.onerror=()=>say('This browser blocked storage. Try outside private browsing.');
+</script>
+</body></html>
