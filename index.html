@@ -2,6 +2,9 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>My Library</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
 <style>
 :root{--bg:#EEF1EF;--card:#fff;--ink:#17302D;--mute:#667A77;--line:#D9E0DD;--acc:#0F766E}
 @media(prefers-color-scheme:dark){:root{--bg:#0E1514;--card:#16201F;--ink:#E4EEEC;--mute:#8CA19E;--line:#263433;--acc:#2DD4BF}}
@@ -20,17 +23,31 @@ button{font:inherit;color:inherit;cursor:pointer;background:var(--card);border:1
 #view{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--bg)}
 #bar{padding:calc(6px + env(safe-area-inset-top)) 10px 6px;border-bottom:1px solid var(--line)}
 iframe{flex:1;border:0;width:100%;background:#fff}
+#syncb.ok{color:var(--acc)}#syncb.err{color:#DC2626}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);width:min(92vw,420px)}dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog label{display:block;font-size:13px;margin-top:10px}dialog input{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px;width:100%}dialog p{font-size:13px}
 body.over{outline:3px dashed var(--acc);outline-offset:-8px}
 </style></head><body>
 <div id="home">
 <header><h1>My Library</h1>
-<button class="pri" id="add">Import HTML</button><button id="exp">Backup</button><button id="res">Restore</button></header>
+<button class="pri" id="add">Import HTML</button><button id="exp">Backup</button><button id="res">Restore</button><button id="syncb">Set up sync</button></header>
 <p id="msg" role="status"></p>
 <div id="grid"></div>
 <input type="file" id="f" accept=".html,.htm,text/html" multiple hidden>
 <input type="file" id="r" accept=".json" hidden>
 </div>
 <div id="view" hidden><div id="bar"><button id="back">&larr; Dashboard</button><b id="name"></b></div></div>
+<dialog id="sd"><form id="sf">
+<b>Sync across devices</b>
+<label>GitHub username<input id="sOwner" autocomplete="off" autocapitalize="off"></label>
+<label>Repository name<input id="sRepo" autocomplete="off" autocapitalize="off"></label>
+<label>Branch (empty = default)<input id="sBranch" autocomplete="off" autocapitalize="off"></label>
+<label>Access token<input id="sTok" type="password" autocomplete="off" placeholder="github_pat_..."></label>
+<p><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create a token</a>: only this repository, Contents: Read and write.</p>
+<p id="sMsg" role="status"></p>
+<button type="submit" class="pri">Save &amp; sync</button> <button type="button" id="sOff">Remove token</button> <button type="button" id="sX">Close</button>
+</form></dialog>
+<script src="sync.js"></script>
 <script>
 const $=s=>document.querySelector(s);
 let db,open=null,frame=null,url='',timer=0;
@@ -42,7 +59,7 @@ const put=(s,v)=>tx(s,'readwrite',o=>o.put(v));
 const say=t=>$('#msg').textContent=t;
 
 async function list(){
-  const files=await all('files'),states=Object.fromEntries((await all('state')).map(x=>[x.id,x]));
+  const files=(await all('files')).filter(f=>!f.del),states=Object.fromEntries((await all('state')).map(x=>[x.id,x]));
   files.sort((a,b)=>(states[b.id]?.opened||b.added)-(states[a.id]?.opened||a.added));
   $('#grid').replaceChildren(...files.map(f=>{
     const s=states[f.id],c=document.createElement('article');c.className='c';
@@ -50,8 +67,8 @@ async function list(){
     const [o,ren,del]=c.querySelectorAll('button');
     o.textContent=f.name;o.onclick=()=>show(f).catch(e=>say('Could not open: '+e.message));
     c.querySelector('small').textContent=(f.blob.size/1048576).toFixed(1)+' MB · '+(s?.opened?'opened '+new Date(s.opened).toLocaleDateString():'not opened yet')+(s&&Object.keys(s.data).length?' · progress saved':'');
-    ren.onclick=async()=>{const n=prompt('New name',f.name);if(n&&n.trim()){await put('files',{...f,name:n.trim()});list()}};
-    del.onclick=async()=>{if(!confirm('Delete "'+f.name+'" and everything saved in it?'))return;await tx('files','readwrite',o=>o.delete(f.id));await tx('state','readwrite',o=>o.delete(f.id));list()};
+    ren.onclick=async()=>{const n=prompt('New name',f.name);if(n&&n.trim()){await put('files',{...f,name:n.trim(),u:Date.now()});Sync.kick();list()}};
+    del.onclick=async()=>{if(!confirm('Delete "'+f.name+'" and everything saved in it?'))return;await put('files',{id:f.id,del:true,u:Date.now()});await tx('state','readwrite',o=>o.delete(f.id));Sync.kick();list()};
     return c;
   }));
   if(!files.length)say('No pages yet. Tap Import HTML or drag files here.');
@@ -64,11 +81,11 @@ async function add(files){
     try{
       const head=await file.slice(0,200000).text(),m=head.match(/<title[^>]*>([^<]+)/i);
       const t=document.createElement('textarea');t.innerHTML=m?m[1]:'';
-      await put('files',{id:crypto.randomUUID(),name:t.value.trim()||file.name.replace(/\.html?$/i,''),added:Date.now(),blob:new Blob([file],{type:'text/html'})});n++;
+      await put('files',{id:crypto.randomUUID(),name:t.value.trim()||file.name.replace(/\.html?$/i,''),added:Date.now(),u:Date.now(),blob:new Blob([file],{type:'text/html'})});n++;
     }catch(e){say('Could not save '+file.name+': '+e.message);return}
   }
   say(n?'Imported '+n+' page(s).':'No HTML files found.');
-  navigator.storage?.persist?.();list();
+  navigator.storage?.persist?.();Sync.kick();list();
 }
 
 /* Runs inside the opened page: its localStorage becomes a private one that the dashboard saves. */
@@ -86,12 +103,15 @@ function shim(){
 }
 let cur=null;
 window.__load=()=>cur.data;
-window.__save=d=>{if(!cur)return;cur.data=d;clearTimeout(timer);timer=setTimeout(flush,250)};
-const flush=()=>{clearTimeout(timer);return cur?put('state',{...cur}).catch(()=>alert('Could not save progress. Device storage may be full.')):null};
+/* stamp only the keys this page actually changed, so it can't overwrite newer progress from another device */
+window.__save=d=>{if(!cur)return;const now=Date.now();
+  for(const k of new Set([...Object.keys(cur.data),...Object.keys(d)]))if(cur.data[k]!==d[k]||Object.hasOwn(cur.data,k)!==Object.hasOwn(d,k))cur.t[k]=now;
+  cur.data=d;clearTimeout(timer);timer=setTimeout(flush,250)};
+const flush=()=>{clearTimeout(timer);return cur?Sync.mergeInto({...cur,data:{...cur.data},t:{...cur.t}}).then(r=>{if(r.changed)Sync.kick()}).catch(()=>alert('Could not save progress. Device storage may be full.')):null};
 
 async function show(f){
   const old=await get('state',f.id);
-  cur={id:f.id,data:old?.data||{},opened:Date.now()};await flush();
+  cur={id:f.id,data:old?.data||{},t:{...old?.t},opened:Date.now()};await flush();
   const html=await f.blob.text(),tag='<script>('+shim+')()<\/script>';
   const at=html.match(/<head(\s[^>]*)?>/i)||html.match(/<html(\s[^>]*)?>/i)||html.match(/<!doctype[^>]*>/i);
   const i=at?at.index+at[0].length:0;
@@ -118,7 +138,7 @@ addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('o
 
 $('#exp').onclick=async()=>{
   say('Preparing backup…');
-  const parts=['{"files":['],files=await all('files');
+  const parts=['{"files":['],files=(await all('files')).filter(f=>!f.del);
   for(const [i,f] of files.entries())parts.push((i?',':'')+JSON.stringify({id:f.id,name:f.name,added:f.added,html:await f.blob.text()}));
   parts.push('],"state":'+JSON.stringify(await all('state'))+'}');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(parts,{type:'application/json'}));a.download='library-backup.json';a.click();
@@ -130,15 +150,28 @@ $('#r').onchange=async e=>{
   if(!file||!confirm('Restore this backup? Pages with the same ID will be replaced.'))return;
   try{
     const b=JSON.parse(await file.text());
-    for(const {html,...f} of b.files)await put('files',{...f,blob:new Blob([html],{type:'text/html'})});
-    for(const s of b.state)await put('state',s);
+    const now=Date.now();
+    for(const {html,...f} of b.files)await put('files',{...f,u:now,blob:new Blob([html],{type:'text/html'})});
+    for(const s of b.state){const old=await get('state',s.id),t={};
+      for(const k of new Set([...Object.keys(s.data),...Object.keys(old?.data||{})]))t[k]=now;
+      await put('state',{...s,t})}
+    Sync.kick();
     say('Restored.');list();
   }catch(err){say('Restore failed: '+err.message)}
 };
 
 const rq=indexedDB.open('html-library',1);
 rq.onupgradeneeded=()=>['files','state'].forEach(s=>rq.result.createObjectStore(s,{keyPath:'id'}));
-rq.onsuccess=()=>{db=rq.result;list()};
+const status=(s,m)=>{const b=$('#syncb');b.className=s;b.title=m;
+  b.textContent={ok:'● Synced',busy:'● Syncing…',err:'⚠ Sync issue'}[s]||'Set up sync';
+  $('#sMsg').textContent=s==='ok'?'Connected.':m};
+$('#syncb').onclick=()=>{const c=Sync.cfg();$('#sOwner').value=c.owner;$('#sRepo').value=c.repo;$('#sBranch').value=c.branch;$('#sTok').value=c.token;$('#sd').showModal()};
+const settings=token=>({owner:$('#sOwner').value.trim(),repo:$('#sRepo').value.trim(),branch:$('#sBranch').value.trim(),token});
+$('#sf').onsubmit=e=>{e.preventDefault();const t=$('#sTok').value.trim();if(!t){$('#sMsg').textContent='Paste your token first.';return}Sync.save(settings(t))};
+$('#sOff').onclick=()=>{$('#sTok').value='';Sync.save(settings(''))};
+$('#sX').onclick=()=>$('#sd').close();
+if(location.protocol.startsWith('http'))navigator.serviceWorker?.register('sw.js').catch(()=>{});
+rq.onsuccess=()=>{db=rq.result;list();Sync.start(()=>{if(!frame)list()},status)};
 rq.onerror=()=>say('This browser blocked storage. Try outside private browsing.');
 </script>
 </body></html>
